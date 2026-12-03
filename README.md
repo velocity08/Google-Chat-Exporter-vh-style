@@ -1,153 +1,189 @@
-# <a href="https://github.com/vishwas-r/Google-Chat-Exporter/"><img src="images/icon.svg" width="32" height="32" alt="Icon"></a> Google Chat Exporter
+# <img src="images/icon.svg" width="32" height="32" alt="Icon"> Google Chat Exporter: Velocity Host fork
 
-[![Version](https://img.shields.io/badge/version-2.2.0-green.svg)](https://github.com/vishwas-r/Google-Chat-Exporter)
+[![Version](https://img.shields.io/badge/version-2.2.0--vh1-green.svg)](https://github.com/velocity08/Google-Chat-Exporter-vh-style)
 [![License: GPL v3](https://img.shields.io/badge/License-GPL%20v3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0.en.html)
-[![Maintenance](https://img.shields.io/badge/Maintained%3F-yes-green.svg)](https://github.com/vishwas-r/google-chat-exporter/graphs/commit-activity)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/vishwas-r/google-chat-exporter/pulls)
-[![Chrome Web Store](https://img.shields.io/badge/Chrome%20Extension-Available-blue.svg)](https://chromewebstore.google.com/detail/google-chat-exporter/epemodmmmilflmhgojgonhfcjfjnflgc)
-[![Firefox Add-on](https://img.shields.io/badge/Firefox%20Add--on-Available-orange.svg)](https://addons.mozilla.org/en-US/firefox/addon/google-chat-exporter/)
+[![Upstream](https://img.shields.io/badge/upstream-vishwas--r%2FGoogle--Chat--Exporter-lightgrey.svg)](https://github.com/vishwas-r/Google-Chat-Exporter)
 
-> ## Velocity Host fork: `2.2.0-vh1` (large-media export)
->
-> This is a fork of [vishwas-r/Google-Chat-Exporter](https://github.com/vishwas-r/Google-Chat-Exporter) (GPL-3.0), based on upstream commit `7120dbf`. It is maintained by Velocity Host Pty Ltd, velocityhost.com.au.
->
-> **Why the fork exists.** Upstream packs every attachment into one Chrome runtime message as base64 and builds the ZIP in memory. Chrome limits extension messages to 64 MiB ([Chromium source](https://chromium.googlesource.com/chromium/src/+/a753229/extensions/renderer/messaging_util.cc)). Chats with large videos or many files therefore fail with *"Message exceeded maximum allowed size of 64MiB"*.
->
-> **Scope of this fork (Chrome build only):**
-> - Each attachment is saved as its own file using `chrome.downloads`, so file bytes never travel in a single runtime message. Three strategies are tried in order:
->   1. A direct browser download.
->   2. An offscreen-document fetch that produces a blob URL.
->   3. A page fetch that streams the file to the offscreen document in 8 MiB chunks.
-> - HTML export writes a folder instead of a ZIP: `Downloads/GoogleChatExport/<Conversation>_<timestamp>/index.html`, plus `styles.css` and `media/`. Media plays offline from relative paths.
-> - If a downloaded "media" file turns out to be an HTML sign-in or error page, it is deleted and the file counts as failed. Failed files are listed by name, and the incremental checkpoint does not advance.
-> - Downloads may only be written under `GoogleChatExport/`, and only from `https:` URLs or the extension's own `blob:` URLs.
-> - Adds the `offscreen` permission.
-> - Sender attribution, the TXT export, date range, incremental checkpoints and auto-export are unchanged from upstream.
-> - Includes tests in `tests/vh-fork.test.js`. Run them with `npm test`.
->
-> **Not changed:** the Firefox build in `firefox/` is upstream as-is, and Drive-linked files are still saved as links.
->
-> **Install:** go to `chrome://extensions`, turn on Developer mode, click **Load unpacked**, and select the `chrome/` folder. Full notes are in [`chrome/README-VH.md`](chrome/README-VH.md).
->
-> The upstream README follows. Where it mentions ZIP output for HTML exports, that no longer applies to this fork's Chrome build.
+A Chrome extension that exports Google Chat conversations (DMs, group chats, and Spaces) to **TXT** or **offline HTML with all media saved as separate files**. It handles conversations of any size, including chats full of large videos.
+
+This fork is maintained by **Velocity Host Pty Ltd** (https://velocityhost.com.au). It is based on [vishwas-r/Google-Chat-Exporter](https://github.com/vishwas-r/Google-Chat-Exporter) at commit `7120dbf` (v2.2.0) and is licensed under GPL-3.0.
 
 ---
 
-The ultimate, privacy-first browser extension for exporting Google Chat conversations to **Plain Text (TXT)** or **rich HTML with full media attachments (packaged in a ZIP)**.
+## Why this fork exists
 
-Works across **Google Chrome, Mozilla Firefox, Brave, Microsoft Edge**, standalone PWA windows, and Gmail-embedded Chat.
+The upstream extension, and most other Chrome Web Store Chat exporters, export media like this:
 
----
+1. Download every attachment and convert it to base64.
+2. Send the whole batch to the extension's background worker in **one** `chrome.runtime.sendMessage`.
+3. Build a ZIP in memory and download it.
 
-## ✨ Features
+Chrome limits extension messages to **64 MiB** ([Chromium source: `kMaxMessageLength`](https://chromium.googlesource.com/chromium/src/+/a753229/extensions/renderer/messaging_util.cc)). As a result, any chat with a large video, or a lot of media, fails with:
 
-- **Dual Export Formats**:
-  - **Plain Text (`.txt`)**: Clean, formatted chronological transcript with senders, timestamps, and multi-line formatting preserved.
-  - **Structured HTML (`.html + .zip`)**: Complete conversational archive with sender avatars, speech bubbles, embedded images, GIFs, audio notes, video chips, documents, and Google Meet call links.
-- **Full Media Extraction**: Automatically downloads photos, GIFs, file attachments, and video previews into a neat `media/` folder inside the ZIP.
-- **Adaptive History Loading**: Loads history batch-by-batch and continues as soon as Google Chat adds the next batch.
-- **Optional Date Cutoff**: Stop loading once the export reaches a selected “messages since” date.
-- **New Since Last Export**: Optional per-conversation checkpoints for TXT, HTML, and HTML with attachments. Each run saves a separate file; the first run establishes a baseline. Checkpoints advance after a completed download. Turn the option off for a full re-export.
-- **Auto-Export on Open**: Turn it on in the popup, then open each channel you want; every channel is exported once with your current settings as soon as it loads. Switching away mid-export cancels that export so it retries on your next visit. The mode turns off after 10 minutes without a channel switch and whenever the browser restarts; an `AUTO` badge shows while it is on.
-- **Concurrent Media Downloads**: Downloads up to four attachments at a time.
-- **Bot & Card Message Support**: Extracts card notifications, webhooks, and bot messages (e.g., alert cards) seamlessly.
-- **Universal Compatibility**:
-  - Standalone Google Chat (`chat.google.com`)
-  - Gmail-integrated Google Chat (`mail.google.com`)
-  - Progressive Web App (PWA) / standalone window mode (fully tested and working in Brave & Chrome)
-- **Two Easy Export Methods**:
-  - **Popup UI**: Modern toolbar popup with live conversation detection, format selection, and progress monitoring.
-  - **Context Menu**: Right-click anywhere inside a conversation to export as TXT or HTML with media.
-- **Live Animated HUD**: Real-time progress indicator showing message count, scroll progress, and media download status.
-- **100% Private & Client-Side**: All parsing and ZIP generation happen inside your browser. No external servers, no tracking, zero telemetry.
+> Export failed: Message exceeded maximum allowed size of 64MiB.
+
+Narrowing the date range does not help if a single file is too big.
+
+This fork removes that ceiling. Sender attribution is unchanged: names are read from the Chat UI exactly as users see them.
 
 ---
 
-## 📸 Screenshots
+## What's different from upstream
 
-| Feature Overview & Popup | Exported HTML Chat View |
-| :---: | :---: |
-| ![Features & Popup](images/screenshot-1-features.jpg) | ![HTML Export](images/screenshot-2-html-export.jpg) |
+| Area | Upstream v2.2.0 | This fork (2.2.0-vh1) |
+|---|---|---|
+| Media transfer | All files base64-encoded in one runtime message (64 MiB cap) | Each file saved on its own via `chrome.downloads`; no file bytes in large messages |
+| HTML export output | One `.zip` built in memory | One folder per export: `index.html` + `styles.css` + `media/` |
+| Largest attachment | About 48 MB of raw file data | No extension-imposed limit |
+| Bad downloads | A sign-in or error page could be saved as "media" | HTML pages saved under a media name are deleted and counted as failed |
+| Failed attachments | Generic warning | Named in the export warning; checkpoint doesn't advance |
+| Download paths | Anywhere under Downloads | Restricted to `GoogleChatExport/…`; only `https:` or the extension's own `blob:` URLs |
+| Permissions | — | Adds `offscreen` |
+| Firefox build | — | **Unchanged** (upstream behaviour, still ZIP) |
+
+### How media is saved (Chrome)
+
+Each attachment is tried with these strategies, in order:
+
+1. **Direct download**: `chrome.downloads` fetches the original URL using the browser's signed-in Google session. No data passes through the extension.
+2. **Offscreen fetch**: an offscreen document fetches the file using the extension's host permissions and hands `chrome.downloads` a blob URL.
+3. **Chunked stream**: the chat page fetches the file and streams it to the offscreen document in 8 MiB chunks over a port. The offscreen document then produces a blob URL for download.
+
+Each download is polled until Chrome reports it complete. Polling also keeps the MV3 service worker alive during long video downloads.
+
+### Export layout
+
+```
+Downloads/
+└── GoogleChatExport/
+    └── <Conversation>_<YYYY-MM-DD-HH-MM-SS>/
+        ├── index.html        ← open in any browser, works offline
+        ├── styles.css
+        └── media/
+            ├── 1_site-walkthrough.mp4
+            ├── 2_drawing-rev-c.pdf
+            └── 3_image.png
+```
+
+Every run creates a new timestamped folder, so earlier exports are never overwritten.
 
 ---
 
-## 📥 Installation
+## Features (retained from upstream)
 
-### Official Web Stores
-Install directly from your browser's official store:
-
-- 🌐 **Google Chrome, Brave, Microsoft Edge**:  
-  👉 **[Google Chat Exporter on Chrome Web Store](https://chromewebstore.google.com/detail/google-chat-exporter/epemodmmmilflmhgojgonhfcjfjnflgc)**
-- 🦊 **Mozilla Firefox (Desktop & Android)**:  
-  👉 **[Google Chat Exporter on Firefox Add-ons (AMO)](https://addons.mozilla.org/en-US/firefox/addon/google-chat-exporter/)**
-
-### Manual Installation (Developer Mode)
-
-#### For Google Chrome, Brave, and Microsoft Edge:
-1. Open your browser and go to `chrome://extensions/` (or `brave://extensions/`, `edge://extensions/`).
-2. Toggle **Developer mode** on in the top right.
-3. Click **Load unpacked** and select the [`chrome/`](chrome) folder.
-
-#### For Mozilla Firefox:
-1. Open Firefox and navigate to `about:debugging#/runtime/this-firefox`.
-2. Click **Load Temporary Add-on...**.
-3. Select the `manifest.json` file inside the [`firefox/`](firefox) folder.
+- **TXT export**: a chronological transcript with senders, timestamps, and multi-line formatting.
+- **HTML export**: speech bubbles, sender names and avatars, images, GIFs, voice notes, videos, file attachments, Google Meet links, and bot or card messages.
+- **Full-history loading**: scrolls the conversation batch by batch until the start, or until the selected date.
+- **Messages since**: stops loading history at a chosen date.
+- **New since last export**: per-conversation checkpoints, so each run exports only messages newer than the last completed export.
+- **Auto-export on open**: exports each channel once as you open it. Shows an `AUTO` badge and turns off after 10 minutes idle or when the browser restarts.
+- **Works in** standalone Google Chat (`chat.google.com`), Gmail-integrated Chat (`mail.google.com`), and PWA windows.
+- **Client-side only**: no external servers, tracking, or telemetry.
 
 ---
 
-## 🛠️ Development & Building
+## Installation (Chrome, Edge, Brave)
 
-- **Run Tests:** `npm test`
-- **Run Benchmarks:** `npm run benchmark`
-- **Build Extension Packages:**
-  - `npm run build` (builds both Chrome and Firefox ZIP archives in `dist/`)
-  - `npm run build:chrome`
-  - `npm run build:firefox`
+This fork is **not** on the Chrome Web Store. The store links in upstream's README install the original version, which still has the 64 MiB limit.
 
-## 🚀 How to Use
+1. Clone the repo, or download it as a ZIP from GitHub, and keep it somewhere permanent:
+   ```bash
+   git clone https://github.com/velocity08/Google-Chat-Exporter-vh-style.git
+   ```
+2. Open `chrome://extensions/` (or `edge://extensions/` or `brave://extensions/`).
+3. Turn on **Developer mode** (top right).
+4. Click **Load unpacked** and select the [`chrome/`](chrome) folder.
+5. Remove or disable any other Google Chat exporter extensions.
+6. *(Recommended)* Turn off Settings › Downloads › **Ask where to save each file**. Otherwise Chrome may prompt once for every attachment.
 
-1. Navigate to [Google Chat](https://chat.google.com) or Gmail Chat.
-2. Click into any direct message or space.
-3. Choose either method:
-   - **Toolbar Popup**: Click the extension icon in your browser toolbar, select **HTML (with media)** or **TXT**, and click **Export Current Conversation**.
-   - **Right-Click**: Right-click anywhere within the chat message area and select **"📄 Export Chat as TXT"** or **"🌐 Export Chat as HTML (with media)"**.
-4. The animated status HUD will appear in the bottom-right corner as it scrolls history, extracts messages, and bundles media.
-5. Your export file (`.txt` or `.zip`) will download automatically to your Downloads folder.
+To update later, run `git pull` and then click the reload icon on the extension in `chrome://extensions/`.
+
+### Firefox
+
+The [`firefox/`](firefox) folder is upstream code, unchanged, and still has the ZIP and 64 MiB behaviour. To load it: `about:debugging#/runtime/this-firefox` › **Load Temporary Add-on…** › `firefox/manifest.json`.
+
+---
+
+## How to use
+
+1. Open [Google Chat](https://chat.google.com) and go into the DM, group, or Space you want to export.
+2. Start the export in either of two ways:
+   - **Toolbar popup**: click the extension icon, choose **HTML** (or **TXT**), and click **Export Current Conversation**.
+   - **Right-click** inside the chat: choose **🌐 Export Chat as HTML (with media)** or **📄 Export Chat as TXT**.
+3. A progress overlay in the bottom-right shows history loading, message extraction, and each media file as it saves.
+4. When it finishes, open `Downloads/GoogleChatExport/<Conversation>_<timestamp>/index.html`.
+
+Each attachment appears as its own entry in Chrome's Downloads list. This is expected.
 
 ### Export options
 
-- **Load Full History** traverses the conversation before exporting. Turn it off to export only currently rendered messages.
-- **Messages Since** stops history loading after reaching the selected date.
-- **New Since Last Export** saves a per-conversation checkpoint and exports only newer messages on subsequent runs. The first run establishes a baseline; TXT, HTML, and HTML-with-media modes use separate checkpoints.
-- **Include Media** downloads attachments when HTML is selected.
+- **Load Full History**: loads the whole conversation before exporting. Turn it off to export only the messages currently on screen.
+- **Messages Since**: stops loading history at the chosen date.
+- **New Since Last Export**: exports only messages newer than the last *completed* export of this conversation. The first run sets the baseline. TXT, HTML, and HTML-with-media each keep their own checkpoint. Checkpoints are stored in the browser profile.
+- **Include Media**: saves attachments when HTML is selected.
 
-Each incremental run creates a new file. Keep earlier files to retain the complete archive. Checkpoints are local to the browser profile and advance only after Chrome reports a completed download.
+### Checking an export
 
-## ⚡ Performance benchmark
-
-Run `npm run benchmark` to compare repeated message extraction with upstream v2 commit `005a22f`. The synthetic workload uses 250 rendered message groups, 160 overlapping collections, alternates execution order, and reports the median of seven rounds.
-
-| Workload | Upstream v2 | v2.2.0 | Speedup | Group parses (old/new) |
-|---|---:|---:|---:|---:|
-| Stable overlapping viewport | 16.1 ms | 6.4 ms | **2.50×** | 40,000 / 250 |
-| 10% of groups changed each pass | 16.0 ms | 8.0 ms | **1.99×** | 40,000 / 4,225 |
-
-Results are representative rather than universal and vary by machine. This benchmark isolates local DOM extraction; Google history-fetch/render latency and attachment downloads are excluded.
+- `media/` contains the files at full size (compare a video's size with the original).
+- `index.html` plays videos and opens files with no internet connection.
+- Sender names match the conversation.
+- If any attachments failed, the export warning names them, and the next **New since last export** run includes them again.
 
 ---
 
-## 🔒 Privacy & Permissions
+## Known limitations
 
-- **Zero Data Collection**: No user messages, media, or analytics are collected or sent over the internet.
-- **Local Packaging**: HTML and ZIP archives are generated client-side using an offline bundling engine (`jszip`).
-- **Minimal Permissions**:
-  - `activeTab` & `scripting`: To read the chat DOM when initiated by you.
-  - `contextMenus`: For convenient right-click options.
-  - `downloads`: To save the exported file to your computer.
-  - `storage`: To remember your format preferences locally.
+- **Image quality**: images are taken from the URLs the Chat UI renders, so some may be previews rather than originals. This is upstream behaviour.
+- **Drive files**: files shared as Google Drive links are kept as links, not copied.
+- **Very large conversations**: message *text* is still sent to the background worker in one message. This only matters at hundreds of thousands of messages; use **Messages Since** to split those.
+- **UI changes**: extraction depends on Chat's DOM. If Google changes the UI and exports come out empty or wrong, update the selectors in [`chrome/selectors.json`](chrome/selectors.json). Check upstream for fixes first.
 
 ---
 
-## 📄 License
+## Privacy and permissions
 
-This project is licensed under the GNU General Public License v3.0 - see the [LICENSE](LICENSE) file for details.
+- **No data collection**: messages and media stay on your machine. The only network requests go to Google, to fetch the attachments you are exporting.
+- **Permissions:**
+  - `activeTab`, `scripting`: read the open conversation when you start an export.
+  - `contextMenus`: right-click export options.
+  - `downloads`: save `index.html`, `styles.css`, and each media file.
+  - `storage`: export settings and incremental checkpoints.
+  - `offscreen` *(fork)*: assembles large attachments into blob URLs for download, so no oversized messages are needed.
+  - Host permissions for `chat.google.com`, `mail.google.com`, `*.googleusercontent.com`, `*.usercontent.google.com`, `*.googleapis.com`: read Chat and fetch attachments.
+
+---
+
+## Development
+
+Requires Node.js 18 or later. There are no npm dependencies: tests use Node's built-in runner.
+
+```bash
+npm test                 # all tests; fork-specific tests are in tests/vh-fork.test.js
+npm run build:chrome     # dist/google-chat-exporter-chrome-v<version>.zip
+npm run benchmark        # upstream extraction benchmark
+```
+
+Fork changes are confined to:
+- `chrome/background.js`: `handleVhMessage()`, folder-based `packageHtml()` (the old ZIP path is kept as `packageHtmlZipLegacy()`)
+- `chrome/content.js`: `saveMediaFile()` and helpers, and the media loop in `runExport()`
+- `chrome/offscreen.html`, `chrome/offscreen.js`: new files
+- `chrome/manifest.json`, `chrome/popup.html`: version and the `offscreen` permission
+- `chrome/README-VH.md`: operator notes
+
+### Pulling upstream changes
+
+```bash
+git remote add upstream https://github.com/vishwas-r/Google-Chat-Exporter.git   # once
+git fetch upstream
+git merge upstream/main     # expect conflicts in chrome/background.js and chrome/content.js
+npm test
+```
+
+---
+
+## Credits and license
+
+- Original extension: **Vishwas R**, [vishwas-r/Google-Chat-Exporter](https://github.com/vishwas-r/Google-Chat-Exporter).
+- Large-media changes: **Velocity Host Pty Ltd**, velocityhost.com.au, 1800 937 348.
+
+Licensed under the **GNU General Public License v3.0**; see [LICENSE](LICENSE). As required by the GPL, this fork's source is published in full, and this README documents what was changed from upstream.
