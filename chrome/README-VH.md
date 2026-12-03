@@ -24,11 +24,13 @@ In upstream, all media is base64-encoded, sent to the service worker in one `chr
 - The TXT export, sender attribution, date range, and incremental checkpoints are unchanged.
 
 ## Install (unpacked)
-1. Unzip to a permanent folder.
-2. Go to `chrome://extensions` and turn on **Developer mode**.
-3. Click **Load unpacked** and select the folder that contains `manifest.json`.
-4. Disable or remove the "Google Chat: Export Chat History with all Media files" extension, so two exporters aren't running at once.
+1. **Remove any existing Google Chat exporter first.** In `chrome://extensions`, click **Remove** on "Google Chat: Export Chat History with all Media files", "Google Chat Exporter" (the upstream Web Store version), and any other Chat exporter. If an old exporter is still installed, Chat shows duplicate menu items and a second toolbar icon, and it's easy to run the old one by mistake and hit the 64 MiB error again.
+2. Download `Google-Chat-Export-VH.zip` from https://github.com/velocity08/Google-Chat-Exporter-vh-style/releases/latest/download/Google-Chat-Export-VH.zip and unzip it to a permanent location. It contains one folder, **Google Chat Export VH**.
+3. Go to `chrome://extensions` and turn on **Developer mode**.
+4. Click **Load unpacked** and select the **Google Chat Export VH** folder (the folder that contains `manifest.json`).
 5. Optional: if Chrome prompts for a location for every file, turn off Settings → Downloads → **Ask where to save each file**.
+
+Keep the folder in the same place. Chrome derives an unpacked extension's ID from its path, so moving the folder loses your settings and "New since last export" checkpoints.
 
 ## Test plan
 1. Open a conversation that contains a video larger than 64 MB.

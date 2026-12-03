@@ -86,17 +86,16 @@ Every run creates a new timestamped folder, so earlier exports are never overwri
 
 This fork is **not** on the Chrome Web Store. The store links in upstream's README install the original version, which still has the 64 MiB limit.
 
-1. Clone the repo, or download it as a ZIP from GitHub, and keep it somewhere permanent:
-   ```bash
-   git clone https://github.com/velocity08/Google-Chat-Exporter-vh-style.git
-   ```
-2. Open `chrome://extensions/` (or `edge://extensions/` or `brave://extensions/`).
-3. Turn on **Developer mode** (top right).
-4. Click **Load unpacked** and select the [`chrome/`](chrome) folder.
-5. Remove or disable any other Google Chat exporter extensions.
-6. *(Recommended)* Turn off Settings › Downloads › **Ask where to save each file**. Otherwise Chrome may prompt once for every attachment.
+1. **Remove any existing Google Chat exporter first.** Open `chrome://extensions/` (or `edge://extensions/` or `brave://extensions/`) and click **Remove** on "Google Chat: Export Chat History with all Media files", "Google Chat Exporter" (the upstream Web Store version), and any other Chat exporter. If an old exporter is still installed, Chat shows duplicate right-click menu items and a second toolbar icon, which makes it easy to run the old version by mistake.
+2. Download the packaged extension, **`Google-Chat-Export-VH.zip`** from the [latest release](https://github.com/velocity08/Google-Chat-Exporter-vh-style/releases/latest/download/Google-Chat-Export-VH.zip). Don't use GitHub's "Source code" archives. Unzip it somewhere permanent; it contains one folder, **Google Chat Export VH**.
+   *(Developers: alternatively, `git clone` the repo and use the [`chrome/`](chrome) folder.)*
+3. Turn on **Developer mode** (top right of the extensions page).
+4. Click **Load unpacked** and select the **Google Chat Export VH** folder (or `chrome/` if you cloned the repo).
+5. *(Recommended)* Turn off Settings › Downloads › **Ask where to save each file**. Otherwise Chrome may prompt once for every attachment.
 
-To update later, run `git pull` and then click the reload icon on the extension in `chrome://extensions/`.
+Keep the folder in the same place after loading it. Chrome derives an unpacked extension's ID from its path, so moving the folder loses your settings and checkpoints.
+
+To update later, download the latest ZIP and replace the folder's contents (or `git pull` if you cloned the repo). Then click the reload icon on the extension in `chrome://extensions/`.
 
 ### Firefox
 
