@@ -9,10 +9,13 @@ const root = path.join(__dirname, '..');
 
 test('2.2 retains Gmail-integrated Chat support in Chrome extension', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'chrome', 'manifest.json'), 'utf8'));
-  assert.equal(manifest.version, '2.2.0');
+  // VH fork: numeric version 2.2.0.1, display name 2.2.0-vh1.
+  assert.equal(manifest.version, '2.2.0.1');
+  assert.equal(manifest.version_name, '2.2.0-vh1');
   const popup = fs.readFileSync(path.join(root, 'chrome', 'popup.html'), 'utf8');
-  assert.ok(popup.includes(`v${manifest.version}`));
-  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version, manifest.version);
+  assert.ok(popup.includes(`v${manifest.version_name}`));
+  assert.ok(manifest.permissions.includes('offscreen'));
+  assert.ok(manifest.version_name.startsWith(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version));
   assert.ok(manifest.host_permissions.includes('https://mail.google.com/*'));
   assert.ok(manifest.content_scripts.some(script =>
     script.matches.includes('https://mail.google.com/*')

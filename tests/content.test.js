@@ -158,19 +158,21 @@ test('full export waits for cancelled background workers, blocks duplicates, and
   const progress = [];
   c.showProgress = text => progress.push(text);
   c.chrome.runtime.sendMessage = async msg => {
-    if (msg.action === 'downloadMediaBg') return new Promise(resolve => pending.set(msg.requestId, resolve));
-    if (msg.action === 'cancelMediaBg') { cancelled.push(msg.requestId); return {}; }
+    // VH fork: media goes through vhStartDownload; cancellation via vhCancelDownload.
+    if (msg.action === 'vhStartDownload') return new Promise(resolve => pending.set(msg.url, resolve));
+    if (msg.action === 'vhCancelDownload') { cancelled.push(msg.downloadId); return {}; }
     if (msg.action === 'packageAndDownload') { packaged.push(msg); return { success: true, filename: 'fixture.txt' }; }
   };
   const run = c.runExport({ format: 'html', loadAll: false });
   for (let i = 0; i < 30 && pending.size < 4; i++) await Promise.resolve();
-  assert.equal(pending.size, 4);
+  assert.equal(pending.size, 4, 'four concurrent workers');
   vm.runInContext('exportController.abort()', c);
-  assert.equal(cancelled.length, 4);
   await c.runExport({ loadAll: false });
   assert.equal(packaged.length, 0, 'restart blocked while workers drain');
-  for (const resolve of pending.values()) resolve({ success: false });
+  let id = 1;
+  for (const resolve of pending.values()) resolve({ success: true, downloadId: id++ });
   await run;
+  assert.equal(cancelled.length, 4, 'in-flight downloads cancelled');
   assert.equal(packaged.length, 0, 'cancelled export never packages');
   assert.equal(progress.at(-1), 'Export cancelled.');
   assert.equal(vm.runInContext('exportInProgress', c), false);
@@ -392,21 +394,22 @@ test('incremental export establishes baseline, exports new files, then reports n
     if (msg.payload.checkpoint) stored[msg.payload.checkpoint.key] = msg.payload.checkpoint.value;
     return { success: true, filename: 'fixture.zip' };
   };
-  c.downloadMedia = async () => ({ success: true, base64: 'eA==', mimeType: 'text/plain' });
+  c.saveMediaFile = async () => ({ success: true });
   const options = { format: 'html', includeMedia: true, incremental: true, sourceUrl: 'https://chat.google.com/u/0/app/chat/ABC' };
   await c.runExport(options);
   messages = [...messages, { _dedupKey: 'b', absoluteTimestamp: 200, text: 'second', media: [{ url: 'https://example.com/a.txt', name: 'a.txt', type: 'file' }] }];
   await c.runExport(options);
   assert.equal(packages[1].messages.length, 1);
   assert.equal(packages[1].messages[0].text, 'second');
-  assert.equal(packages[1].mediaFiles.length, 1);
+  assert.equal(packages[1].mediaSaved, 1);
+  assert.match(packages[1].exportFolder, /^GoogleChatExport\//);
   await c.runExport(options);
   assert.equal(packages.length, 2, 'nothing new produces no empty archive');
   assert.match(progress.at(-1), /No new messages/);
   assert.deepEqual(cutoffs, [0, 100, 200]);
   // Failed attachments must remain eligible on the next attempt.
   messages = [...messages, { _dedupKey: 'c', absoluteTimestamp: 300, text: 'third', media: [{ url: 'https://example.com/b.txt' }] }];
-  c.downloadMedia = async () => ({ success: false });
+  c.saveMediaFile = async () => ({ success: false });
   await c.runExport(options);
   assert.equal(packages[2].checkpoint, null);
   assert.match(packages[2].history.warning, /attachments failed/);

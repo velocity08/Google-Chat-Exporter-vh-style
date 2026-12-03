@@ -7,6 +7,32 @@
 [![Chrome Web Store](https://img.shields.io/badge/Chrome%20Extension-Available-blue.svg)](https://chromewebstore.google.com/detail/google-chat-exporter/epemodmmmilflmhgojgonhfcjfjnflgc)
 [![Firefox Add-on](https://img.shields.io/badge/Firefox%20Add--on-Available-orange.svg)](https://addons.mozilla.org/en-US/firefox/addon/google-chat-exporter/)
 
+> ## Velocity Host fork: `2.2.0-vh1` (large-media export)
+>
+> This is a fork of [vishwas-r/Google-Chat-Exporter](https://github.com/vishwas-r/Google-Chat-Exporter) (GPL-3.0), based on upstream commit `7120dbf`. It is maintained by Velocity Host Pty Ltd, velocityhost.com.au.
+>
+> **Why the fork exists.** Upstream packs every attachment into one Chrome runtime message as base64 and builds the ZIP in memory. Chrome limits extension messages to 64 MiB ([Chromium source](https://chromium.googlesource.com/chromium/src/+/a753229/extensions/renderer/messaging_util.cc)). Chats with large videos or many files therefore fail with *"Message exceeded maximum allowed size of 64MiB"*.
+>
+> **Scope of this fork (Chrome build only):**
+> - Each attachment is saved as its own file using `chrome.downloads`, so file bytes never travel in a single runtime message. Three strategies are tried in order:
+>   1. A direct browser download.
+>   2. An offscreen-document fetch that produces a blob URL.
+>   3. A page fetch that streams the file to the offscreen document in 8 MiB chunks.
+> - HTML export writes a folder instead of a ZIP: `Downloads/GoogleChatExport/<Conversation>_<timestamp>/index.html`, plus `styles.css` and `media/`. Media plays offline from relative paths.
+> - If a downloaded "media" file turns out to be an HTML sign-in or error page, it is deleted and the file counts as failed. Failed files are listed by name, and the incremental checkpoint does not advance.
+> - Downloads may only be written under `GoogleChatExport/`, and only from `https:` URLs or the extension's own `blob:` URLs.
+> - Adds the `offscreen` permission.
+> - Sender attribution, the TXT export, date range, incremental checkpoints and auto-export are unchanged from upstream.
+> - Includes tests in `tests/vh-fork.test.js`. Run them with `npm test`.
+>
+> **Not changed:** the Firefox build in `firefox/` is upstream as-is, and Drive-linked files are still saved as links.
+>
+> **Install:** go to `chrome://extensions`, turn on Developer mode, click **Load unpacked**, and select the `chrome/` folder. Full notes are in [`chrome/README-VH.md`](chrome/README-VH.md).
+>
+> The upstream README follows. Where it mentions ZIP output for HTML exports, that no longer applies to this fork's Chrome build.
+
+---
+
 The ultimate, privacy-first browser extension for exporting Google Chat conversations to **Plain Text (TXT)** or **rich HTML with full media attachments (packaged in a ZIP)**.
 
 Works across **Google Chrome, Mozilla Firefox, Brave, Microsoft Edge**, standalone PWA windows, and Gmail-embedded Chat.

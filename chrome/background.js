@@ -235,6 +235,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  const vhReply = handleVhMessage(msg);
+  if (vhReply) {
+    vhReply.then(sendResponse, err => sendResponse({ success: false, error: err.message }));
+    return true;
+  }
+
   if (msg.action === 'cancelMediaBg') {
     mediaRequests.get(mediaRequestKey(sender, msg.requestId))?.abort();
     sendResponse({ success: true });
@@ -452,7 +458,75 @@ async function packageTxt({ conversationName, messages, exportDate, history }) {
 
 // ── HTML + ZIP Packaging ────────────────────────────────────
 
-async function packageHtml({ conversationName, messages, mediaFiles, exportDate, history }) {
+// ── VH fork: per-file downloads (no 64 MiB message / in-memory ZIP) ──
+
+function isSafeExportPath(p) {
+  return typeof p === 'string' && /^GoogleChatExport\/[A-Za-z0-9._\-\/]+$/.test(p) && !p.split('/').includes('..');
+}
+
+function handleVhMessage(msg) {
+  switch (msg.action) {
+    case 'vhStartDownload':
+      return (async () => {
+        if (!isSafeExportPath(msg.filename)) throw new Error('Refusing unsafe export path');
+        const url = String(msg.url || '');
+        if (!/^(https:|blob:chrome-extension:)/.test(url)) throw new Error('Unsupported URL scheme');
+        const downloadId = await chrome.downloads.download({ url, filename: msg.filename, conflictAction: 'uniquify', saveAs: false });
+        return { success: true, downloadId };
+      })();
+    case 'vhDownloadState':
+      return (async () => {
+        const [item] = await chrome.downloads.search({ id: msg.downloadId });
+        if (!item) return { state: 'missing' };
+        if (item.state === 'complete') {
+          // A sign-in or error page saved under a media filename is a failure, not a file.
+          const looksHtml = /^text\/html/i.test(item.mime || '') && !/\.html?$/i.test(item.filename || '');
+          if (looksHtml || item.fileSize === 0) {
+            try { await chrome.downloads.removeFile(item.id); } catch {}
+            try { await chrome.downloads.erase({ id: item.id }); } catch {}
+            return { state: 'bad_content' };
+          }
+        }
+        return { state: item.state, error: item.error || '', bytes: item.bytesReceived };
+      })();
+    case 'vhCancelDownload':
+      return chrome.downloads.cancel(msg.downloadId).then(() => ({ success: true }), () => ({ success: false }));
+    case 'vhEnsureOffscreen':
+      return (async () => {
+        if (!chrome.offscreen) return { success: false };
+        const has = chrome.offscreen.hasDocument ? await chrome.offscreen.hasDocument() : false;
+        if (!has) {
+          try {
+            await chrome.offscreen.createDocument({
+              url: 'offscreen.html',
+              reasons: ['BLOBS'],
+              justification: 'Assemble large chat attachments into blob URLs for chrome.downloads'
+            });
+          } catch (e) {
+            if (!/single offscreen document/i.test(e.message || '')) throw e;
+          }
+        }
+        return { success: true };
+      })();
+    default:
+      return null; // vhOffscreenFetch / vhRevokeBlob are answered by offscreen.js
+  }
+}
+
+function textDataUrl(text, mime) {
+  return `data:${mime};charset=utf-8;base64,` + b64EncodeUtf8(text);
+}
+
+async function packageHtml({ conversationName, messages, exportDate, history, exportFolder, mediaSaved }) {
+  const name = conversationName || 'Google Chat';
+  const folder = isSafeExportPath(exportFolder) ? exportFolder : `GoogleChatExport/${sanitize(name)}_${dateStr()}`;
+  const htmlContent = generateHtml({ conversationName: name, messages, exportDate, history });
+  await triggerDownload(textDataUrl(generateCss(), 'text/css'), `${folder}/styles.css`);
+  const downloadId = await triggerDownload(textDataUrl(htmlContent, 'text/html'), `${folder}/index.html`);
+  return { filename: `${folder}/index.html (${mediaSaved || 0} media files)`, downloadId };
+}
+
+async function packageHtmlZipLegacy({ conversationName, messages, mediaFiles, exportDate, history }) {
   const name = conversationName || 'Google Chat';
   const zip = new JSZip();
 

@@ -917,6 +917,133 @@ async function blobToBase64(resp, signal = null) {
   });
 }
 
+// ── VH fork: stream media straight to disk ───────────────────
+// Each attachment is saved as its own file via chrome.downloads, so no single
+// runtime message ever carries file bytes above CHUNK_BYTES. Strategies, in order:
+//   A. chrome.downloads fetches the URL itself (browser session cookies, zero copies)
+//   B. offscreen document fetches it (extension host permissions) -> blob URL -> download
+//   C. this content script fetches it (page session) -> chunked over a Port to the
+//      offscreen document -> blob URL -> download
+
+const CHUNK_BYTES = 8 * 1024 * 1024; // 8 MiB raw ≈ 10.7 MiB base64 per message
+const DOWNLOAD_POLL_MS = 1500;
+
+function exportFolderName(conversationName, exportDate) {
+  const safe = (conversationName || 'chat').replace(/[^a-z0-9\-_]/gi, '_').replace(/_+/g, '_').substring(0, 60) || 'chat';
+  const stamp = String(exportDate || new Date().toISOString()).replace(/\.\d+Z$/, '').replace(/[:T]/g, '-');
+  return `GoogleChatExport/${safe}_${stamp}`;
+}
+
+async function downloadAndWait(url, filename, signal) {
+  throwIfAborted(signal);
+  const start = await chrome.runtime.sendMessage({ action: 'vhStartDownload', url, filename }).catch(() => null);
+  if (!start?.success) return false;
+  const id = start.downloadId;
+  try {
+    for (;;) {
+      await sleep(DOWNLOAD_POLL_MS, signal);
+      // Polling also keeps the MV3 service worker alive during long video downloads.
+      const st = await chrome.runtime.sendMessage({ action: 'vhDownloadState', downloadId: id }).catch(() => null);
+      if (!st) continue;
+      if (st.state === 'complete') return true;
+      if (st.state !== 'in_progress') return false; // interrupted / bad_content / missing
+    }
+  } catch (err) {
+    chrome.runtime.sendMessage({ action: 'vhCancelDownload', downloadId: id }).catch(() => {});
+    throw err;
+  }
+}
+
+async function ensureOffscreen() {
+  const r = await chrome.runtime.sendMessage({ action: 'vhEnsureOffscreen' }).catch(() => null);
+  return r?.success === true;
+}
+
+function revokeOffscreenBlob(url) {
+  chrome.runtime.sendMessage({ action: 'vhRevokeBlob', url }).catch(() => {});
+}
+
+function bytesToB64(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.byteLength; i += 32768) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
+  }
+  return btoa(bin);
+}
+
+async function fetchMediaBlob(url, signal) {
+  for (const credentials of ['include', 'omit']) {
+    try {
+      const resp = await fetch(url, { credentials, signal });
+      if (!resp.ok) continue;
+      const blob = await resp.blob();
+      if (blob.size > 0 && !/^text\/html/i.test(blob.type)) return blob;
+    } catch { throwIfAborted(signal); }
+  }
+  return null;
+}
+
+async function sendBlobViaOffscreen(blob, signal) {
+  const port = chrome.runtime.connect({ name: 'vh-gce-file' });
+  const next = () => new Promise((resolve, reject) => {
+    const onMsg = m => { cleanup(); resolve(m); };
+    const onDc = () => { cleanup(); reject(new Error('Offscreen document disconnected')); };
+    const cleanup = () => { port.onMessage.removeListener(onMsg); port.onDisconnect.removeListener(onDc); };
+    port.onMessage.addListener(onMsg);
+    port.onDisconnect.addListener(onDc);
+  });
+  try {
+    port.postMessage({ type: 'begin', mime: blob.type || 'application/octet-stream' });
+    await next();
+    for (let off = 0; off < blob.size; off += CHUNK_BYTES) {
+      throwIfAborted(signal);
+      const buf = await blob.slice(off, off + CHUNK_BYTES).arrayBuffer();
+      port.postMessage({ type: 'chunk', data: bytesToB64(buf) });
+      await next();
+    }
+    port.postMessage({ type: 'end' });
+    const done = await next();
+    return done?.url || null;
+  } finally {
+    try { port.disconnect(); } catch {}
+  }
+}
+
+async function saveMediaFile(m, path, folder, signal) {
+  const filename = `${folder}/${path}`;
+  const urls = [m.url, m.fallbackUrl].filter(Boolean);
+
+  // A. Let the browser download it directly.
+  for (const url of urls) {
+    if (await downloadAndWait(url, filename, signal)) return { success: true, via: 'direct' };
+  }
+
+  if (!(await ensureOffscreen())) return { success: false, error: 'Offscreen document unavailable' };
+
+  // B. Offscreen document fetches with extension host permissions.
+  for (const url of urls) {
+    throwIfAborted(signal);
+    const r = await chrome.runtime.sendMessage({ action: 'vhOffscreenFetch', url }).catch(() => null);
+    if (r?.success && r.url) {
+      try { if (await downloadAndWait(r.url, filename, signal)) return { success: true, via: 'offscreen' }; }
+      finally { revokeOffscreenBlob(r.url); }
+    }
+  }
+
+  // C. Fetch in the page session and stream to the offscreen document in chunks.
+  for (const url of urls) {
+    const blob = await fetchMediaBlob(url, signal);
+    if (!blob) continue;
+    const blobUrl = await sendBlobViaOffscreen(blob, signal);
+    if (!blobUrl) continue;
+    try { if (await downloadAndWait(blobUrl, filename, signal)) return { success: true, via: 'chunked' }; }
+    finally { revokeOffscreenBlob(blobUrl); }
+  }
+
+  return { success: false, error: 'All save strategies failed' };
+}
+
 // ── Main Export Flow ─────────────────────────────────────────
 
 function checkpointScope(href, format, includeMedia) {
@@ -1152,8 +1279,12 @@ async function runExport({ format = 'txt', loadAll = true, includeMedia = true, 
     showProgress(`Found ${messages.length} messages`, 35);
 
     const exportDate = new Date().toISOString();
-    let mediaFiles = [];
+    // VH fork: media is written straight to disk under this folder, one file at a time,
+    // instead of being base64-packed into one runtime message (Chrome caps messages at 64 MiB).
+    const exportFolder = exportFolderName(conversationName, exportDate);
+    let mediaSaved = 0;
     let mediaFailed = false;
+    const failedMedia = [];
 
     if (format === 'html' && includeMedia) {
       // Download all media
@@ -1171,15 +1302,14 @@ async function runExport({ format = 'txt', loadAll = true, includeMedia = true, 
         while (nextJob < jobs.length) {
           throwIfAborted(signal);
           const { m, number } = jobs[nextJob++];
-          let result = await downloadMedia(m.url, signal);
-          if (!result?.success && m.fallbackUrl) result = await downloadMedia(m.fallbackUrl, signal);
+          const safeName = (m.name || `media_${number}`).replace(/[^a-zA-Z0-9._-]/g, '_').substring(0, 80);
+          const path = `media/${number}_${safeName}`;
+          const result = await saveMediaFile(m, path, exportFolder, signal);
           throwIfAborted(signal);
           if (result?.success) {
-            const safeName = (m.name || `media_${number}`).replace(/[^a-zA-Z0-9._-]/g, '_').substring(0, 80);
-            const path = `media/${number}_${safeName}`;
-            mediaFiles.push({ path, base64: result.base64, mimeType: result.mimeType });
+            mediaSaved++;
             m._localPath = path;
-          } else { mediaFailed = true; }
+          } else { mediaFailed = true; failedMedia.push(m.name || path); }
           completed++;
           const pct = 35 + Math.round((completed / maxMedia) * 50);
           showProgress(`Downloading media ${completed}/${totalMedia}...`, pct);
@@ -1201,7 +1331,7 @@ async function runExport({ format = 'txt', loadAll = true, includeMedia = true, 
     }
     const candidate = checkpointKey && loadAll && !mediaFailed && history.reason !== 'limit' && history.reason !== 'visible-only'
       ? await buildCheckpoint(messages) : null;
-    if (mediaFailed) history.warning = `${history.warning || ''} Some attachments failed; the checkpoint will not advance.`.trim();
+    if (mediaFailed) history.warning = `${history.warning || ''} Some attachments failed (${failedMedia.length}: ${failedMedia.slice(0, 5).join(', ')}${failedMedia.length > 5 ? ', …' : ''}); the checkpoint will not advance.`.trim();
     if (incremental && !candidate && !mediaFailed) history.warning = `${history.warning || ''} No safe checkpoint was saved; the next export may repeat messages.`.trim();
     // Packaging runs in the service worker and cannot be interrupted safely.
     exportController = null;
@@ -1210,7 +1340,7 @@ async function runExport({ format = 'txt', loadAll = true, includeMedia = true, 
     const resp = await chrome.runtime.sendMessage({
       action: 'packageAndDownload',
       format,
-      payload: { conversationName, messages, mediaFiles, exportDate, sourceUrl, history: { reason: history.reason, warning: history.warning, since: history.since }, checkpoint: candidate ? { key: checkpointKey, value: candidate } : null }
+      payload: { conversationName, messages, mediaFiles: [], mediaSaved, exportFolder, exportDate, sourceUrl, history: { reason: history.reason, warning: history.warning, since: history.since }, checkpoint: candidate ? { key: checkpointKey, value: candidate } : null }
     });
       if (resp && resp.success) {
         const next = auto ? ' Auto-export: open the next channel.' : '';
